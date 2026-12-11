@@ -1,0 +1,234 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
+<style>
+  :root { --ink:#e6edf3; --mute:#8b98a9; --line:#243040; --bg:#0b0f14; --panel:rgba(15,20,27,.94);
+          --good:#22c55e; --fair:#f59e0b; --weak:#ef4444; --plan:#60a5fa; --used:#2dd4bf; --water:#3b82f6; }
+  body { margin:0; background:transparent; font:13px "Segoe UI Variable","Segoe UI",system-ui,sans-serif; color:var(--ink); font-variant-numeric:tabular-nums; }
+  #map { height:620px; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
+  .panel { position:absolute; z-index:1000; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font-size:11.5px; }
+  #bar { top:10px; left:54px; display:flex; gap:12px; align-items:center; padding:5px 10px; }
+  #bar button { font:inherit; color:var(--ink); border:1px solid var(--line); background:#162030; border-radius:4px; padding:2px 9px; cursor:pointer; }
+  #bar label { display:flex; gap:5px; align-items:center; cursor:pointer; }
+  #stormTag { display:none; color:#fcd34d; font-weight:600; }
+  #stormTag.on { display:inline; }
+  #map.storm::after { content:""; position:absolute; inset:0; z-index:500; pointer-events:none;
+                      background:linear-gradient(rgba(100,116,139,.16),rgba(30,41,59,.08)); }
+  #legend { left:10px; bottom:10px; line-height:1.85; }
+  #legend summary { cursor:pointer; color:var(--mute); }
+  #legend i { display:inline-block; width:18px; height:0; margin-right:7px; vertical-align:middle; border-top:3px solid; }
+  #gauge { top:10px; right:10px; width:196px; display:none; }
+  #gauge b { font-size:13px; }
+  .g-body { position:relative; margin:8px 0 0 22px; height:380px; border-left:2px solid #475569; }
+  .g-water { position:absolute; left:0; bottom:0; width:100%; background:linear-gradient(rgba(59,130,246,.25),rgba(59,130,246,.5));
+             border-top:2px solid var(--water); transition:height .25s; }
+  .g-axis { position:absolute; left:-24px; width:20px; text-align:right; font-size:10px; color:var(--mute); transform:translateY(50%); }
+  .g-tick { position:absolute; left:0; width:100%; height:0; border-top:1px dashed #2a3646; }
+  .g-unit { position:absolute; left:6px; display:flex; align-items:center; gap:5px; font-size:10.5px; transform:translateY(50%); white-space:nowrap; }
+  .g-unit i { width:8px; height:8px; border-radius:50%; background:var(--good); }
+  .g-unit.wet i { background:var(--weak); } .g-unit.off i { background:#64748b; }
+  .pin { width:38px; height:38px; border-radius:50%; background:#0f1620; border:2px solid var(--c); color:var(--c);
+         display:flex; align-items:center; justify-content:center; position:relative; box-shadow:0 0 0 3px rgba(11,15,20,.9); }
+  .pin svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .pin.down { border-style:dashed; background:#1a2330; }
+  .pin.wet { background:linear-gradient(#0f1620 30%,#1e3a8a); }
+  .pb { position:absolute; left:6px; bottom:-9px; width:26px; height:4px; border-radius:2px; background:#243040; overflow:hidden; }
+  .pb i { display:block; height:100%; }
+  .badges { position:absolute; bottom:35px; left:50%; transform:translateX(-50%); display:flex; gap:2px; }
+  .badges span { color:#fff; font:600 11px/17px system-ui; padding:0 5px; border-radius:4px; }
+  .leaflet-tooltip { background:#162030; color:var(--ink); border:1px solid var(--line); box-shadow:none; }
+  .leaflet-tooltip.name { background:none; border:0; font-size:10.5px; line-height:1.3; text-align:center; padding:0; text-shadow:0 0 3px #000,0 0 3px #000; }
+  .leaflet-tooltip.name::before { display:none; }
+  .name small { color:var(--mute); }
+  .bat { display:inline-block; width:30px; height:6px; border:1px solid #64748b; border-radius:2px; vertical-align:middle; margin-right:4px; overflow:hidden; }
+  .bat i { display:block; height:100%; }
+  .sig { transform:translate(-50%,-50%); width:max-content; background:var(--bg); border:1px solid var(--c); color:var(--c);
+         border-radius:9px; font:600 10px/15px system-ui; padding:0 6px; pointer-events:none; }
+  .sig.cut { border-style:dashed; }
+  .far .detail, .far .sig:not(.key) { display:none; }
+  .leaflet-bar { border:1px solid var(--line)!important; }
+  .leaflet-bar a, .leaflet-bar a:hover { background:#162030; color:var(--ink); border-bottom-color:var(--line); }
+  .leaflet-control-scale-line { background:rgba(15,20,27,.9); color:var(--mute); border-color:var(--mute); }
+  #gauge.on { display:block; }
+  .pin.has::after { content:""; position:absolute; inset:-2px; border-radius:50%; border:2px solid var(--c); animation:ping 1.8s ease-out infinite; pointer-events:none; }
+  @keyframes ping { from { transform:scale(1); opacity:.7; } to { transform:scale(1.9); opacity:0; } }
+  .flow { stroke-dasharray:10 6; animation:dash 1s linear infinite; }
+  @keyframes dash { to { stroke-dashoffset:-16; } }
+  .ripple { position:absolute; left:-20px; top:-20px; width:40px; height:40px; border-radius:50%; border:2px solid var(--c); animation:ripple .9s ease-out forwards; pointer-events:none; }
+  @keyframes ripple { from { transform:scale(.4); opacity:.9; } to { transform:scale(1.8); opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { * { animation:none!important; transition:none!important; } }
+</style>
+</head>
+<body>
+<!-- The live diagram. Python sends data in, this sends actions back. -->
+<div style="position:relative">
+  <div id="map"></div>
+  <div id="bar" class="panel"><button id="fit">Fit view</button>
+    <label><input type="checkbox" id="labels" checked>Signal labels</label>
+    <label><input type="checkbox" id="gaugeOn">Water level</label>
+    <span id="stormTag">Storm: signals weak</span></div>
+  <details id="legend" class="panel"><summary>Legend</summary>
+    <i style="border-color:var(--good)"></i>Good, -75 dBm or better<br>
+    <i style="border-color:var(--fair)"></i>Fair, -75 to -85 dBm<br>
+    <i style="border-color:var(--weak)"></i>Weak, below -85 dBm<br>
+    <i style="border-color:var(--plan);border-top-style:dashed"></i>Planned route<br>
+    <i style="border-color:var(--used)"></i>Route used so far<br>
+    <i style="border-color:#6b7280;border-top-style:dashed"></i>Cut link<br>
+    M1, M2 show where each message is<br>Zoom in for signal and battery detail
+  </details>
+  <div id="gauge" class="panel"></div>
+</div>
+<script>
+const ICONS = {
+  tower:  '<path d="M12 9v12M8 21l4-12 4 12M9.5 17h5M8.5 12a5 5 0 0 1 0-7M15.5 12a5 5 0 0 0 0-7"/><circle cx="12" cy="8.5" r="1"/>',
+  relay:  '<rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M12 14V8M8.5 8.5a5 5 0 0 1 7 0M6 6a8.5 8.5 0 0 1 12 0"/><path d="M8 17h.01"/>',
+  phone:  '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  rescue: '<path d="M4 21V9l8-6 8 6v12zM12 10v7M8.5 13.5h7"/>'
+};
+const QC = { good:"#22c55e", fair:"#f59e0b", weak:"#ef4444" };
+const map = L.map("map", { zoomSnap:0.25, attributionControl:false }).setView([10.1076, 76.3516], 14);
+L.control.scale({ imperial:false, position:"bottomright" }).addTo(map);
+
+const grid = L.layerGroup().addTo(map);       // plain 500 m grid instead of a map
+const overlay = L.layerGroup().addTo(map);    // links, redrawn each time
+const markers = {}, seenHops = new Set();
+let data = null, busy = false, fitted = false, counter = 0, gridDrawn = false;
+
+function send(type, extra) { window.parent.postMessage(Object.assign({ isStreamlitMessage:true, type }, extra), "*"); }
+function act(a) { a.id = Date.now() + "-" + (counter++); send("streamlit:setComponentValue", { value:a, dataType:"json" }); }
+
+function drawGrid(c) {
+  const k = 500, e = 3500, step = (v, axis) => axis ? [c[0] + v/111320, c[1]] : [c[0], c[1] + v/(111320*Math.cos(c[0]*Math.PI/180))];
+  for (let v = -e; v <= e; v += k) {
+    const s = { color: v === 0 ? "#2a3646" : "#151d28", weight:1, interactive:false };
+    grid.addLayer(L.polyline([[c[0]-e/111320, step(v,0)[1]], [c[0]+e/111320, step(v,0)[1]]], s));
+    grid.addLayer(L.polyline([[step(v,1)[0], c[1]-e/(111320*Math.cos(c[0]*Math.PI/180))], [step(v,1)[0], c[1]+e/(111320*Math.cos(c[0]*Math.PI/180))]], s));
+  }
+}
+
+function icon(n) {
+  const wet = n.down === "flooded";
+  const colour = n.down ? "#ef4444" : n.isolated ? "#f59e0b" : "#22c55e";
+  const badge = '<div class="badges">' + n.messages.map(m => `<span style="background:${m.colour}">M${m.id}</span>`).join("") + "</div>";
+  const bb = n.battery, bar = bb === null || n.down === "flooded" ? "" : `<div class="pb"><i style="width:${bb}%;background:${bb <= 25 ? "#ef4444" : bb <= 50 ? "#f59e0b" : "#22c55e"}"></i></div>`;
+  return L.divIcon({ className:"", iconSize:[38,38], iconAnchor:[19,19],
+    html:`<div class="pin ${n.down ? "down" : ""} ${wet ? "wet" : ""} ${n.messages.some(m => m.colour !== "#188038") ? "has" : ""}" style="--c:${colour}"><svg viewBox="0 0 24 24">${ICONS[n.type]}</svg>${bar}${badge}</div>` });
+}
+
+function drawNodes() {
+  data.nodes.forEach(n => {
+    let m = markers[n.name];
+    if (!m) {
+      m = markers[n.name] = L.marker([n.lat, n.lon], { draggable:data.editable, icon:icon(n) }).addTo(map);
+      m.bindTooltip("", { permanent:true, direction:"bottom", offset:[0,25], className:"name" });
+      let ring = null;
+      m.on("dragstart", () => { busy = true;
+        ring = L.circle(m.getLatLng(), { radius:m.range, color:"#64748b", weight:1, dashArray:"6 6", fillOpacity:.05, interactive:false }).addTo(map); });
+      m.on("drag", () => ring.setLatLng(m.getLatLng()));
+      m.on("dragend", () => { busy = false; ring.remove(); const p = m.getLatLng(); act({ kind:"move", name:n.name, lat:p.lat, lon:p.lng }); });
+      m.on("click", () => data.editable && act({ kind:"node", name:n.name }));
+    }
+    m.range = n.range;
+    m.setLatLng([n.lat, n.lon]);
+    const ic = icon(n);
+    if (m._h !== ic.options.html) { m.setIcon(ic); m._h = ic.options.html; }
+    const b = n.battery, bc = b <= 25 ? "#ef4444" : b <= 50 ? "#f59e0b" : "#22c55e";
+    const state = n.down === "flooded" ? `flooded (mounted at ${n.height} m)` : n.down ? n.down : b === null ? "mains power"
+      : `<span class="bat"><i style="width:${b}%;background:${bc}"></i></span>${b}%`;
+    m.setTooltipContent(`<b>${n.name}</b><div class="detail"><small>${state}</small></div>`);
+  });
+  const names = new Set(data.nodes.map(n => n.name));
+  Object.keys(markers).forEach(k => { if (!names.has(k)) { markers[k].remove(); delete markers[k]; } });
+}
+
+function drawLinks() {
+  const showLabels = document.getElementById("labels").checked;
+  data.links.forEach(l => {
+    if (l.state === "off") return;
+    const ends = [markers[l.a].getLatLng(), markers[l.b].getLatLng()];
+    const q = QC[l.quality];
+    if (l.state === "planned") L.polyline(ends, { color:"#60a5fa", weight:8, opacity:.2, interactive:false }).addTo(overlay);
+    if (l.state === "travelled") L.polyline(ends, { color:"#2dd4bf", weight:8, opacity:.25, interactive:false }).addTo(overlay);
+    const look = l.state === "cut" ? { color:"#6b7280", weight:2, dashArray:"6 7" }
+               : l.state === "off" ? { color:"#94a3b8", weight:1, dashArray:"2 6", opacity:.7 }
+               : l.state === "ok" ? { color:q, weight:1.5, opacity:.5 }
+               : { color:q, weight:3, opacity:1, className: l.state === "planned" ? "flow" : undefined };
+    L.polyline(ends, look).addTo(overlay);
+    L.polyline(ends, { opacity:0, weight:16 }).addTo(overlay)
+      .bindTooltip(`<b>${l.a} to ${l.b}</b><br>${l.info}${data.editable ? `<br>Click to ${l.state === "cut" ? "repair" : "cut"}` : ""}`, { sticky:true })
+      .on("click", () => data.editable && act({ kind:"link", a:l.a, b:l.b }));
+    if (showLabels && (l.rssi !== null || l.state === "cut")) {
+      const mid = [(ends[0].lat + ends[1].lat) / 2, (ends[0].lng + ends[1].lng) / 2];
+      const cut = l.state === "cut";
+      L.marker(mid, { interactive:false, icon:L.divIcon({ className:"", iconSize:[0,0],
+        html:`<div class="sig ${cut ? "cut" : ""} ${l.state === "ok" ? "" : "key"}" style="--c:${cut ? "#6b7280" : q}">${cut ? "cut" : l.rssi + " dBm"}</div>` }) }).addTo(overlay);
+    }
+  });
+}
+
+function drawGauge() {
+  const f = data.flood, H = 380, y = v => v / f.max * H;
+  let h = `<b>Water level ${f.level.toFixed(1)} m</b>`;
+  h += `<div class="g-body"><div class="g-water" style="height:${y(f.level)}px"></div>`;
+  for (let v = 0; v <= f.max; v += 2) h += `<div class="g-tick" style="bottom:${y(v)}px"></div><div class="g-axis" style="bottom:${y(v)}px">${v}</div>`;
+  data.nodes.slice().sort((a, b) => a.height - b.height).forEach(n => {
+    const cls = n.down === "flooded" ? "wet" : n.down ? "off" : "";
+    h += `<div class="g-unit ${cls}" style="bottom:${y(n.height)}px"><i></i>${n.name} ${n.height} m</div>`;
+  });
+  document.getElementById("gauge").innerHTML = h + "</div>";
+}
+
+function ripple(at, colour) {
+  const r = L.marker(at, { interactive:false, icon:L.divIcon({ className:"", iconSize:[0,0], html:`<div class="ripple" style="--c:${colour}"></div>` }) }).addTo(map);
+  setTimeout(() => r.remove(), 1000);
+}
+function animate(hop) {
+  const from = markers[hop.a].getLatLng(), to = markers[hop.b].getLatLng(), c = hop.priority === 1 ? "#ef4444" : "#60a5fa";
+  const halo = L.circleMarker(from, { radius:13, stroke:false, fillColor:c, fillOpacity:.25, interactive:false }).addTo(map);
+  const dot = L.circleMarker(from, { radius:6, color:"#fff", weight:2, fillOpacity:1, fillColor:c, interactive:false }).addTo(map);
+  const began = performance.now();
+  (function frame(now) {
+    const t = Math.max(0, Math.min(1, (now - began) / 1100)), e = t < .5 ? 2*t*t : 1 - Math.pow(-2*t + 2, 2) / 2;
+    const p = [from.lat + (to.lat - from.lat) * e, from.lng + (to.lng - from.lng) * e];
+    dot.setLatLng(p); halo.setLatLng(p);
+    if (t < 1) requestAnimationFrame(frame); else { dot.remove(); halo.remove(); ripple(to, c); }
+  })(began);
+}
+
+function fit(force) {
+  if (!data || (fitted && !force) || !document.getElementById("map").clientWidth) return;
+  map.invalidateSize();
+  map.fitBounds(data.nodes.map(n => [n.lat, n.lon]), { paddingTopLeft:[70,70], paddingBottomRight:[document.getElementById("gauge").classList.contains("on") ? 230 : 70, 50] });
+  fitted = true;
+}
+
+function render() {
+  document.getElementById("map").classList.toggle("storm", !!data.storm);
+  document.getElementById("stormTag").classList.toggle("on", !!data.storm);
+  overlay.clearLayers(); drawNodes(); drawLinks(); drawGauge(); fit();
+}
+let lastSig = "";
+window.addEventListener("message", event => {
+  if (event.data.type !== "streamlit:render" || busy) return;
+  const sig = JSON.stringify(event.data.args.data);
+  if (sig === lastSig) return;
+  lastSig = sig; data = event.data.args.data;
+  if (!gridDrawn) { drawGrid(data.center); gridDrawn = true; }
+  render();
+  data.hops.forEach(h => { if (!seenHops.has(h.key)) { seenHops.add(h.key); animate(h); } });
+});
+document.getElementById("gaugeOn").onchange = e => { document.getElementById("gauge").classList.toggle("on", e.target.checked); fit(true); };
+document.getElementById("fit").onclick = () => fit(true);
+document.getElementById("labels").onchange = () => data && render();
+window.addEventListener("resize", () => { map.invalidateSize(); fit(); });
+const mapEl = document.getElementById("map");
+const zoomClass = () => mapEl.classList.toggle("far", map.getZoom() < 15);
+map.on("zoomend", zoomClass); zoomClass();
+send("streamlit:componentReady", { apiVersion:1 });
+send("streamlit:setFrameHeight", { height:626 });
+</script>
+</body>
+</html>
